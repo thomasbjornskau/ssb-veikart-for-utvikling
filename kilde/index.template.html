@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veikart for utvikling i SSB</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --ink:#1d2f33; --muted:#5b6f73; --line:#d5e1e2; --dark:#24444b; --accent:#a00000;
+    --bg:#f6f8f8; --font:"Open Sans","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px}
+  .bar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+       padding:10px 16px;background:#fff;border-bottom:1px solid var(--line)}
+  .bar h1{font-size:15px;font-weight:700;margin:0 10px 0 0;white-space:nowrap}
+  .bar .grp{display:flex;gap:6px;align-items:center}
+  .bar .sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+  button,.btn{font:inherit;font-size:13px;border:1px solid #b9cbcd;background:#fff;color:var(--ink);
+       padding:6px 11px;border-radius:6px;cursor:pointer;white-space:nowrap}
+  button:hover,.btn:hover{background:#eef4f4}
+  button.primary{background:var(--dark);border-color:var(--dark);color:#fff}
+  button.primary:hover{background:#1a3439}
+  button.danger{color:var(--accent);border-color:#e2b9b9}
+  button.danger.armed{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  input[type=search]{font:inherit;font-size:13px;padding:6px 10px;border:1px solid #b9cbcd;border-radius:6px;width:200px}
+  label.chk{display:flex;gap:5px;align-items:center;font-size:13px;color:var(--muted);cursor:pointer}
+  .status{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center}
+  .status .dot{width:8px;height:8px;border-radius:50%;background:#7fa9ae;display:inline-block}
+  .status.dirty .dot{background:var(--accent)}
+  .legend{display:flex;gap:10px;font-size:12px;color:var(--muted);align-items:center}
+  .legend svg{vertical-align:-3px}
+  #stage{padding:14px 16px 40px}
+  #map{width:100%;height:auto;display:block;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.08);user-select:none;touch-action:none}
+  .hint{font-size:12px;color:var(--muted);margin:8px 2px 0}
+  .pin{cursor:grab}
+  .pin:focus{outline:none}
+  .pin:focus-visible .halo{stroke:var(--accent);stroke-width:2}
+  .pin.dragging{cursor:grabbing}
+  .pin.dim{opacity:.18}
+  /* Skuff */
+  #drawer{position:fixed;top:0;right:0;bottom:0;width:390px;max-width:100vw;background:#fff;z-index:10;
+     box-shadow:-6px 0 24px rgba(0,0,0,.12);transform:translateX(105%);transition:transform .22s ease;
+     display:flex;flex-direction:column}
+  #drawer.open{transform:none}
+  #drawer header{padding:16px 20px 10px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:10px}
+  #drawer header h2{font-size:17px;margin:0;flex:1;line-height:1.3}
+  #drawer .body{padding:16px 20px;overflow:auto;flex:1}
+  #drawer footer{padding:12px 20px;border-top:1px solid var(--line);display:flex;gap:8px}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .chip{font-size:12px;padding:3px 9px;border-radius:12px;border:1px solid rgba(0,0,0,.08)}
+  dl{margin:0;display:grid;grid-template-columns:110px 1fr;gap:8px 12px;font-size:13px}
+  dt{color:var(--muted)} dd{margin:0;word-break:break-word}
+  .desc{font-size:14px;line-height:1.5;margin:0 0 16px;white-space:pre-wrap}
+  form .f{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+  form label{font-size:12px;color:var(--muted);font-weight:600}
+  form input,form select,form textarea{font:inherit;font-size:14px;padding:7px 9px;border:1px solid #b9cbcd;border-radius:6px;background:#fff;color:var(--ink)}
+  form textarea{min-height:90px;resize:vertical}
+  form .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .count{font-size:11px;color:var(--muted);text-align:right}
+  .count.over{color:var(--accent)}
+  .x{border:none;background:none;font-size:20px;line-height:1;padding:2px 6px;color:var(--muted)}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;
+     background:var(--dark);color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;transition:.2s;z-index:20;pointer-events:none;max-width:90vw}
+  #toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Veikart for utvikling i SSB</h1>
+  <div class="grp">
+    <button class="primary" id="btnNew" title="Ny pin (eller dobbeltklikk i kartet)">+ Ny</button>
+    <input type="search" id="search" placeholder="Søk i tittel, beskrivelse …" aria-label="Søk">
+    <label class="chk"><input type="checkbox" id="chkDesc" checked> Beskrivelser</label>
+    <button id="btnUndo" title="Angre (Ctrl+Z)" disabled>↶ Angre</button>
+  </div>
+  <span class="sep"></span>
+  <div class="grp">
+    <label class="btn" for="fileIn" title="Les inn et Excel-ark">Importer Excel</label>
+    <input type="file" id="fileIn" accept=".xlsx,.xls" hidden>
+    <button id="btnXlsx">Last ned Excel</button>
+    <button id="btnSvg">Last ned SVG</button>
+  </div>
+  <div class="legend" aria-label="Status">
+    <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#557a80" stroke-width="2"/></svg> Planlagt</span>
+    <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#557a80" stroke-width="2"/><circle cx="7" cy="7" r="2" fill="#557a80"/></svg> Pågår</span>
+    <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#557a80" stroke="#557a80" stroke-width="2"/></svg> Ferdig</span>
+  </div>
+  <div class="status" id="status"><span class="dot"></span><span id="statusTxt">Laster …</span>
+    <button id="btnReset" hidden title="Forkast endringer lagret i denne nettleseren og les inn veikart.xlsx på nytt">Forkast lokale endringer</button>
+  </div>
+</div>
+
+<div id="stage">
+  <svg id="map" viewBox="0 0 1845 1030" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Veikart for utvikling i SSB"></svg>
+  <p class="hint">Klikk en pin for detaljer · dra for å flytte (område og tidshorisont følger med) · dobbeltklikk i et felt for å legge til ny pin der.</p>
+</div>
+
+<aside id="drawer" aria-live="polite"></aside>
+<div id="toast"></div>
+
+<script>
+/* ================================================================
+   OPPSETT – endre her for å justere felt, farger og geometri.
+   Koordinatsystemet er 1845 × 1030, origo øverst til venstre.
+   ================================================================ */
+const CONFIG = {
+  W: 1845, H: 1030,
+  frame: { x0: 33, y0: 33, x1: 1845, y1: 1003 },   // selve kartflaten (innenfor båndene)
+  sun:   { x: 1845, y: 0 },                          // solen: strålene og ringene går ut herfra
+  title: "Veikart for utvikling i SSB",
+  subtitle: "Alle statistikk- og forskningsprodukter er modernisert og produseres på DAPLA, og bakkesystemer er avsluttet",
+  panel: { x: 1240, y: 0, w: 605, h: 225, r: 90 },
+  // Tidshorisonter fra ytterst til innerst. rx/ry = ellipsens halvakser (ytre grense for ringen innenfor).
+  horizons: [
+    { name: "2026",       fill: "#f0f6f6", band: "#e1eded", bandText: "#24444b" },
+    { name: "2027",       fill: "#cfe2e3", band: "#6e9ba1", bandText: "#ffffff", rx: 1630, ry: 830 },
+    { name: "Etter 2027", fill: "#6c979d", band: "#4e7e87", bandText: "#ffffff", rx: 1165, ry: 520, dark: true },
+  ],
+  // Områder i rekkefølge fra toppen mot høyre. «to» = punktet på kanten der skillestrålen treffer.
+  sectors: [
+    { name: "Formidling",            color: "#e2efdf", to: [33, 460] },
+    { name: "Datafangst",            color: "#ebe4f6", to: [33, 855] },
+    { name: "Statistikker på DAPLA", color: "#fcdcc8", to: [500, 1003] },
+    { name: "DAPLA",                 color: "#d9ebf5", to: [1130, 1003] },
+    { name: "Styring og støtte",     color: "#f8f0c2", to: null },
+  ],
+  status: ["Planlagt", "Pågår", "Ferdig"],
+  wrap: { withDesc: 205, titleOnly: 150 },
+  font: '"Open Sans","Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+  dataFile: "veikart.xlsx",
+  storageKey: "ssb-veikart-v1",
+};
+const COLS = ["ID","Område","Tidshorisont","Tittel","Beskrivelse","Status","Ansvarlig","Lenke","X","Y","Sist endret"];
+const DEFAULT_DATA = /*DATA*/[];
+
+/* ================================================================
+   Geometri
+   ================================================================ */
+const SVGNS = "http://www.w3.org/2000/svg";
+const F = CONFIG.frame, O = CONFIG.sun;
+const DEG = Math.PI / 180;
+// vinkel: 0 = rett mot venstre, 90 = rett ned
+const angleOf = (x, y) => Math.atan2(y - O.y, O.x - x);
+CONFIG.sectors.forEach((s, i) => {
+  s.a0 = i === 0 ? 0 : CONFIG.sectors[i - 1].a1;
+  s.a1 = s.to ? angleOf(s.to[0], s.to[1]) : Math.PI / 2;
+});
+const rho = (h, x, y) => { const dx = O.x - x, dy = y - O.y; return Math.hypot(dx / h.rx, dy / h.ry); };
+
+function ringIndex(x, y) {
+  let idx = 0;
+  CONFIG.horizons.forEach((h, i) => { if (h.rx && rho(h, x, y) < 1) idx = i; });
+  return idx;
+}
+function inPanel(x, y, pad = 0) {
+  const p = CONFIG.panel;
+  return x > p.x - pad && y < p.y + p.h + pad;
+}
+function cellAt(x, y) {
+  if (x < F.x0 || x > F.x1 || y < F.y0 || y > F.y1 || inPanel(x, y)) return null;
+  const a = angleOf(x, y);
+  const s = CONFIG.sectors.findIndex(s => a >= s.a0 && a < s.a1);
+  if (s < 0) return null;
+  return { s, h: ringIndex(x, y) };
+}
+// omtrentlig avstand fra punkt til kantene av feltet (brukes for å holde pinner unna strekene)
+function edgeDist(x, y, c) {
+  const S = CONFIG.sectors[c.s], dx = O.x - x, dy = y - O.y, r = Math.hypot(dx, dy), a = angleOf(x, y);
+  let d = Math.min(r * Math.sin(a - S.a0), r * Math.sin(S.a1 - a));
+  const outer = CONFIG.horizons[c.h], inner = CONFIG.horizons[c.h + 1];
+  if (outer.rx) d = Math.min(d, (1 - rho(outer, x, y)) * r / Math.max(rho(outer, x, y), .01));
+  if (inner)   d = Math.min(d, (rho(inner, x, y) - 1) * r / Math.max(rho(inner, x, y), .01));
+  return d;
+}
+const polar = (a, r) => [O.x - r * Math.cos(a), O.y + r * Math.sin(a)];
+
+/* ================================================================
+   Tekstmåling og etiketter
+   ================================================================ */
+const ctx = document.createElement("canvas").getContext("2d");
+const FONT_T = `700 14.5px ${CONFIG.font}`, FONT_D = `400 12.5px ${CONFIG.font}`;
+const LH_T = 17.5, LH_D = 15.5;
+function wrap(text, font, maxW) {
+  ctx.font = font;
+  const words = String(text || "").split(/\s+/).filter(Boolean), lines = [];
+  let cur = "";
+  for (const w of words) {
+    const t = cur ? cur + " " + w : w;
+    if (ctx.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+function metrics(it) {
+  const showD = state.showDesc && it.beskrivelse;
+  const maxW = it.beskrivelse ? CONFIG.wrap.withDesc : CONFIG.wrap.titleOnly;
+  const t = wrap(it.tittel || "(uten tittel)", FONT_T, maxW);
+  const d = showD ? wrap(it.beskrivelse, FONT_D, maxW) : [];
+  ctx.font = FONT_T; let w = Math.max(...t.map(l => ctx.measureText(l).width));
+  ctx.font = FONT_D; d.forEach(l => w = Math.max(w, ctx.measureText(l).width));
+  const textH = t.length * LH_T + d.length * LH_D;
+  const stem = Math.max(textH + 2, 30);
+  return { t, d, w, textH, stem };
+}
+const boxOf = (x, y, m) => ({ x0: x - 12, y0: y - 12, x1: x + 17 + m.w + 3, y1: y + m.stem + 2 });
+const overlap = (a, b, pad = 5) => a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
+
+/* ================================================================
+   Tilstand
+   ================================================================ */
+const state = { items: [], source: "", dirty: false, showDesc: true, selected: null, query: "", undo: [], auto: new Map(), layout: new Map() };
+const sIdx = name => CONFIG.sectors.findIndex(s => s.name.toLowerCase() === String(name || "").trim().toLowerCase());
+const hIdx = name => CONFIG.horizons.findIndex(h => h.name.toLowerCase() === String(name ?? "").trim().toLowerCase());
+const today = () => new Date().toISOString().slice(0, 10);
+
+function fromRow(r) {
+  const g = {}; Object.keys(r).forEach(k => g[k.trim().toLowerCase()] = r[k]);
+  const num = v => (v === "" || v == null || isNaN(+v)) ? null : +v;
+  let endret = g["sist endret"];
+  if (endret instanceof Date) endret = endret.toISOString().slice(0, 10);
+  return {
+    id: String(g["id"] ?? "").trim(),
+    omrade: String(g["område"] ?? g["omrade"] ?? "").trim(),
+    horisont: String(g["tidshorisont"] ?? "").trim(),
+    tittel: String(g["tittel"] ?? "").trim(),
+    beskrivelse: String(g["beskrivelse"] ?? "").trim(),
+    status: String(g["status"] ?? "Planlagt").trim() || "Planlagt",
+    ansvarlig: String(g["ansvarlig"] ?? "").trim(),
+    lenke: String(g["lenke"] ?? "").trim(),
+    x: num(g["x"]), y: num(g["y"]),
+    endret: String(endret ?? "").trim(),
+  };
+}
+function toRow(it) {
+  const p = state.layout.get(it.id);
+  return { "ID": it.id, "Område": it.omrade, "Tidshorisont": it.horisont, "Tittel": it.tittel, "Beskrivelse": it.beskrivelse,
+    "Status": it.status, "Ansvarlig": it.ansvarlig, "Lenke": it.lenke,
+    "X": p ? Math.round(p.x) : (it.x ?? ""), "Y": p ? Math.round(p.y) : (it.y ?? ""), "Sist endret": it.endret };
+}
+function normalize(items) {
+  let n = maxIdNum(items);
+  items.forEach(it => { if (!it.id) it.id = `V-${String(++n).padStart(3, "0")}`; });
+  const bad = items.filter(it => sIdx(it.omrade) < 0 || hIdx(it.horisont) < 0);
+  if (bad.length) toast(`${bad.length} rad(er) har ukjent område eller tidshorisont og vises ikke: ${bad.slice(0,3).map(b => b.tittel).join(", ")}${bad.length>3?" …":""}`, 6000);
+  return items;
+}
+function maxIdNum(items) { return items.reduce((m, it) => Math.max(m, +(String(it.id).match(/(\d+)\s*$/) || [0, 0])[1]), 0); }
+
+function persist() {
+  state.dirty = true;
+  try { localStorage.setItem(CONFIG.storageKey, JSON.stringify({ items: state.items, source: state.source, t: Date.now() })); } catch (e) {}
+  updateStatus();
+}
+function pushUndo() {
+  state.undo.push(JSON.stringify(state.items));
+  if (state.undo.length > 60) state.undo.shift();
+  document.getElementById("btnUndo").disabled = false;
+}
+function undo() {
+  if (!state.undo.length) return;
+  state.items = JSON.parse(state.undo.pop());
+  document.getElementById("btnUndo").disabled = !state.undo.length;
+  persist(); closeDrawer(); render(); toast("Angret");
+}
+
+/* ================================================================
+   Plassering: lagrede X/Y brukes hvis de ligger i riktig felt,
+   ellers finner appen en ledig plass i feltet.
+   ================================================================ */
+let GRID = null;
+function buildGrid() {
+  GRID = new Map();
+  for (let x = F.x0 + 14; x < F.x1 - 40; x += 9) for (let y = F.y0 + 14; y < F.y1 - 20; y += 9) {
+    const c = cellAt(x, y); if (!c) continue;
+    const key = c.s + ":" + c.h, d = edgeDist(x, y, c);
+    if (d < 15) continue;
+    if (!GRID.has(key)) GRID.set(key, []);
+    GRID.get(key).push({ x, y, d });
+  }
+}
+function boxOk(b, h, ring = true) {
+  if (b.x0 < F.x0 + 3 || b.x1 > F.x1 - 4 || b.y0 < F.y0 + 3 || b.y1 > F.y1 - 3) return false;
+  const p = CONFIG.panel; if (b.x1 > p.x - 6 && b.y0 < p.y + p.h + 6) return false;
+  if (!ring) return true;
+  const dark = !!CONFIG.horizons[h].dark;
+  for (const [x, y] of [[b.x0+12, b.y0+12], [b.x1, b.y0+4], [b.x1, b.y1], [b.x0+12, b.y1], [(b.x0+b.x1)/2, b.y1]]) {
+    if (!!CONFIG.horizons[ringIndex(x, y)].dark !== dark) return false;
+  }
+  return true;
+}
+function layoutAll() {
+  const L = new Map(), boxes = [];
+  const vis = state.items.filter(it => sIdx(it.omrade) >= 0 && hIdx(it.horisont) >= 0);
+  const fits = (it, x, y) => { const c = cellAt(x, y); return c && c.s === sIdx(it.omrade) && c.h === hIdx(it.horisont); };
+  const rest = [];
+  // 1) lagrede posisjoner
+  for (const it of vis) {
+    const m = metrics(it);
+    if (it.x != null && it.y != null && fits(it, it.x, it.y)) { const b = boxOf(it.x, it.y, m); L.set(it.id, { x: it.x, y: it.y, m, b }); boxes.push(b); }
+    else rest.push([it, m]);
+  }
+  // 2) automatiske posisjoner fra tidligere i økten (stabilt bilde)
+  const rest2 = [];
+  for (const [it, m] of rest) {
+    const p = state.auto.get(it.id);
+    if (p && fits(it, p.x, p.y)) { const b = boxOf(p.x, p.y, m); if (!boxes.some(o => overlap(o, b))) { L.set(it.id, { x: p.x, y: p.y, m, b, auto: true }); boxes.push(b); continue; } }
+    rest2.push([it, m]);
+  }
+  // 3) nye plasseringer: «beste kandidat» – lengst unna naboer og kanter
+  for (const [it, m] of rest2) {
+    const s = sIdx(it.omrade), h = hIdx(it.horisont), cands = GRID.get(s + ":" + h) || [];
+    const anchors = [...L.values()].filter(v => { const c = cellAt(v.x, v.y); return c && c.s === s && c.h === h; });
+    let best = null, bestScore = -Infinity;
+    // trinn 0: alt må stemme · 1: etiketten kan krysse ringgrensen · 2: overlapp tillates (minst mulig)
+    for (const tier of [0, 1, 2]) {
+      for (const c of cands) {
+        const b = boxOf(c.x, c.y, m);
+        if (!boxOk(b, h, tier === 0)) continue;
+        const ov = boxes.some(o => overlap(o, b));
+        if (ov && tier < 2) continue;
+        let score = Math.min(c.d * 1.4, 400);
+        for (const a of anchors) score = Math.min(score, Math.hypot(a.x - c.x, (a.y - c.y) * 1.6));
+        if (tier === 2) score -= boxes.filter(o => overlap(o, b)).length * 1000;
+        if (score > bestScore) { bestScore = score; best = c; }
+      }
+      if (best) break;
+    }
+    if (!best) continue;
+    const b = boxOf(best.x, best.y, m);
+    L.set(it.id, { x: best.x, y: best.y, m, b, auto: true });
+    state.auto.set(it.id, { x: best.x, y: best.y });
+    boxes.push(b);
+  }
+  state.layout = L;
+}
+
+/* ================================================================
+   Tegning
+   ================================================================ */
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+function cellPath(s, h) {
+  const S = CONFIG.sectors[s];
+  // trekant-kile fra solen, avgrenset av ellipsene via clipPath
+  const [x0, y0] = polar(S.a0, 6000), [x1, y1] = polar(S.a1, 6000);
+  return `M${O.x},${O.y} L${x0},${y0} L${x1},${y1} Z`;
+}
+const svg = document.getElementById("map");
+let pinLayer, hiLayer;
+
+function render() {
+  layoutAll();
+  svg.innerHTML = "";
+  const W = CONFIG.W, H = CONFIG.H, P = CONFIG.panel, HZ = CONFIG.horizons;
+  const defs = el("defs", {}, svg);
+  el("rect", { x: F.x0, y: F.y0, width: F.x1 - F.x0, height: F.y1 - F.y0 }, el("clipPath", { id: "cChart" }, defs));
+  el("rect", { x: 0, y: 0, width: W, height: F.y0 }, el("clipPath", { id: "cTop" }, defs));
+  const cs = el("clipPath", { id: "cSide" }, defs);
+  el("rect", { x: 0, y: F.y0, width: F.x0, height: H - F.y0 }, cs);
+  el("rect", { x: 0, y: F.y1, width: W, height: H - F.y1 }, cs);
+  // ringklipp for hver horisont (ytre ellipse minus indre)
+  HZ.forEach((h, i) => {
+    const cp = el("clipPath", { id: "cRing" + i }, defs), inner = HZ[i + 1];
+    const outerD = h.rx ? ellD(h) : `M0,0 H${W} V${H} H0 Z`;
+    el("path", { d: outerD + (inner ? " " + ellD(inner) : ""), "clip-rule": "evenodd" }, cp);
+  });
+  el("style", {}, defs).textContent = `text{font-family:${CONFIG.font}}`;
+
+  // Ringer i kartflaten
+  const chart = el("g", { "clip-path": "url(#cChart)" }, svg);
+  HZ.forEach(h => h.rx ? el("ellipse", { cx: O.x, cy: O.y, rx: h.rx, ry: h.ry, fill: h.fill }, chart)
+                       : el("rect", { x: 0, y: 0, width: W, height: H, fill: h.fill }, chart));
+  hiLayer = el("g", { class: "ui" }, chart);
+  // Stråler
+  CONFIG.sectors.slice(0, -1).forEach(s => {
+    const [x, y] = polar(s.a1, 6000);
+    el("line", { x1: O.x, y1: O.y, x2: x, y2: y, stroke: "#9dbabd", "stroke-width": 1.6 }, chart);
+  });
+  // Bånd: år øverst
+  const top = el("g", { "clip-path": "url(#cTop)" }, svg);
+  HZ.forEach(h => h.rx ? el("ellipse", { cx: O.x, cy: O.y, rx: h.rx, ry: h.ry, fill: h.band }, top)
+                       : el("rect", { x: 0, y: 0, width: W, height: F.y0, fill: h.band }, top));
+  const yc = F.y0 / 2;
+  const xAt = h => h.rx ? O.x - h.rx * Math.sqrt(Math.max(0, 1 - ((yc - O.y) / h.ry) ** 2)) : 0;
+  HZ.forEach((h, i) => {
+    const xa = Math.max(xAt(h), i === 0 ? F.x0 : 0), xb = HZ[i + 1] ? xAt(HZ[i + 1]) : P.x;
+    const t = el("text", { x: (xa + xb) / 2, y: yc + 8, "text-anchor": "middle", fill: h.bandText, "font-size": 23, "font-weight": 700, "letter-spacing": .3 }, svg);
+    t.textContent = h.name.toUpperCase();
+  });
+  // Bånd: områder til venstre og nederst
+  const side = el("g", { "clip-path": "url(#cSide)" }, svg);
+  CONFIG.sectors.forEach((s, i) => el("path", { d: cellPath(i, 0), fill: s.color }, side));
+  CONFIG.sectors.forEach(s => {
+    const yL = a => Math.min(F.y1, Math.max(F.y0, O.y + (O.x - F.x0) * Math.tan(a)));
+    const xB = a => Math.min(F.x1, Math.max(F.x0, O.x - (F.y1 - O.y) / Math.tan(Math.max(a, 1e-6))));
+    const left = yL(s.a1) - yL(s.a0), bottom = xB(s.a1) - xB(s.a0);
+    if (left >= bottom) {
+      const cy = (yL(s.a0) + yL(s.a1)) / 2;
+      const t = el("text", { x: F.x0 / 2 + 8, y: cy, transform: `rotate(-90 ${F.x0 / 2 + 8} ${cy})`, "text-anchor": "middle", fill: "#1d2f33", "font-size": 24 }, svg);
+      t.textContent = s.name;
+    } else {
+      const t = el("text", { x: (xB(s.a0) + xB(s.a1)) / 2, y: F.y1 + 23, "text-anchor": "middle", fill: "#1d2f33", "font-size": 24 }, svg);
+      t.textContent = s.name;
+    }
+  });
+  el("rect", { x: 0, y: 0, width: F.x0, height: F.y0, fill: HZ[0].band }, svg);
+  // Tittelpanel
+  el("path", { d: `M${P.x},0 H${W} V${P.h} H${P.x + P.r} A${P.r},${P.r} 0 0 1 ${P.x},${P.h - P.r} Z`, fill: "#24444b" }, svg);
+  const tt = el("text", { x: P.x + 50, y: 92, fill: "#fff", "font-size": 34 }, svg); tt.textContent = CONFIG.title;
+  wrap(CONFIG.subtitle, `400 18px ${CONFIG.font}`, P.w - 80).forEach((l, i) => {
+    const t = el("text", { x: P.x + 50, y: 128 + i * 24, fill: "#dce9ea", "font-size": 18 }, svg); t.textContent = l;
+  });
+
+  // Pinner
+  pinLayer = el("g", {}, svg);
+  const q = state.query.toLowerCase();
+  for (const it of state.items) {
+    const p = state.layout.get(it.id); if (!p) continue;
+    const c = cellAt(p.x, p.y), dark = c && CONFIG.horizons[c.h].dark;
+    const g = el("g", { class: "pin", transform: `translate(${p.x},${p.y})`, tabindex: 0, "data-id": it.id, role: "button", "aria-label": it.tittel }, pinLayer);
+    if (q && !(`${it.tittel} ${it.beskrivelse} ${it.ansvarlig} ${it.id}`.toLowerCase().includes(q))) g.classList.add("dim");
+    drawPin(g, it, p.m, dark);
+  }
+}
+function ellD(h) { return `M${O.x - h.rx},${O.y} a${h.rx},${h.ry} 0 1,0 ${2 * h.rx},0 a${h.rx},${h.ry} 0 1,0 ${-2 * h.rx},0 Z`; }
+
+function drawPin(g, it, m, dark) {
+  const stroke = dark ? "#1f3d43" : "#557a80";
+  const titleC = dark ? "#ffffff" : "#111b1d", descC = dark ? "#e4eff0" : "#3d4f53";
+  el("rect", { class: "ui hit", x: -12, y: -12, width: m.w + 32, height: m.stem + 14, fill: "transparent" }, g);
+  if (state.selected === it.id) el("rect", { class: "ui", x: -16, y: -16, width: m.w + 40, height: m.stem + 22, rx: 8, fill: dark ? "rgba(255,255,255,.14)" : "rgba(36,68,75,.08)", stroke: "#a00000", "stroke-width": 1.5 }, g);
+  el("line", { x1: 0, y1: 10, x2: 0, y2: m.stem, stroke, "stroke-width": 2.5, "stroke-linecap": "round" }, g);
+  const done = it.status === "Ferdig";
+  el("circle", { cx: 0, cy: 0, r: 10, fill: done ? stroke : "#fff", stroke, "stroke-width": 2.5 }, g);
+  if (it.status === "Pågår") el("circle", { cx: 0, cy: 0, r: 4, fill: stroke }, g);
+  el("circle", { class: "ui halo", cx: 0, cy: 0, r: 15, fill: "none", stroke: "none" }, g);
+  let y = 5;
+  m.t.forEach(l => { const t = el("text", { x: 17, y, "font-size": 14.5, "font-weight": 700, fill: titleC, "text-decoration": "underline" }, g); t.textContent = l; y += LH_T; });
+  m.d.forEach(l => { const t = el("text", { x: 17, y: y - 1, "font-size": 12.5, fill: descC }, g); t.textContent = l; y += LH_D; });
+}
+
+/* ================================================================
+   Interaksjon: klikk, dra, dobbeltklikk
+   ================================================================ */
+function svgPoint(evt) {
+  const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+function highlightCell(c) {
+  hiLayer.innerHTML = "";
+  if (!c) return;
+  const g = el("g", { "clip-path": `url(#cRing${c.h})` }, hiLayer);
+  el("path", { d: cellPath(c.s, c.h), fill: CONFIG.horizons[c.h].dark ? "rgba(255,255,255,.16)" : "rgba(36,68,75,.10)", stroke: "#a00000", "stroke-width": 2, "stroke-dasharray": "6 5" }, g);
+}
+let drag = null;
+svg.addEventListener("pointerdown", e => {
+  const g = e.target.closest(".pin"); if (!g || e.button !== 0) return;
+  const it = state.items.find(i => i.id === g.dataset.id), p = state.layout.get(it.id), s = svgPoint(e);
+  drag = { g, it, start: s, off: { x: p.x - s.x, y: p.y - s.y }, moved: false, pos: { x: p.x, y: p.y } };
+  g.setPointerCapture(e.pointerId);
+});
+svg.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const s = svgPoint(e);
+  if (!drag.moved && Math.hypot(s.x - drag.start.x, s.y - drag.start.y) < 4) return;
+  if (!drag.moved) { drag.moved = true; drag.g.classList.add("dragging"); pinLayer.appendChild(drag.g); }
+  drag.pos = { x: s.x + drag.off.x, y: s.y + drag.off.y };
+  drag.g.setAttribute("transform", `translate(${drag.pos.x},${drag.pos.y})`);
+  highlightCell(cellAt(drag.pos.x, drag.pos.y));
+});
+svg.addEventListener("pointerup", () => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.moved) { openView(d.it.id); return; }
+  const c = cellAt(d.pos.x, d.pos.y);
+  if (!c) { render(); toast("Pinnen må ligge inne i et felt"); return; }
+  pushUndo();
+  const S = CONFIG.sectors[c.s].name, Hn = CONFIG.horizons[c.h].name, changed = S !== d.it.omrade || Hn !== d.it.horisont;
+  Object.assign(d.it, { x: Math.round(d.pos.x), y: Math.round(d.pos.y), omrade: S, horisont: Hn, endret: today() });
+  persist(); render();
+  if (changed) toast(`Flyttet til ${S} · ${Hn}`);
+  if (state.selected === d.it.id) openView(d.it.id);
+});
+svg.addEventListener("dblclick", e => {
+  if (e.target.closest(".pin")) return;
+  const p = svgPoint(e), c = cellAt(p.x, p.y); if (!c) return;
+  highlightCell(c);
+  openForm(null, { omrade: CONFIG.sectors[c.s].name, horisont: CONFIG.horizons[c.h].name, x: Math.round(p.x), y: Math.round(p.y) });
+});
+svg.addEventListener("keydown", e => {
+  const g = e.target.closest && e.target.closest(".pin");
+  if (g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openView(g.dataset.id); }
+});
+
+/* ================================================================
+   Skuff: vis, ny, endre, slett
+   ================================================================ */
+const drawer = document.getElementById("drawer");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u) ? u : "";
+function chipHTML(it) {
+  const s = CONFIG.sectors[sIdx(it.omrade)], h = CONFIG.horizons[hIdx(it.horisont)];
+  return `<div class="chips">${s ? `<span class="chip" style="background:${s.color}">${esc(s.name)}</span>` : ""}${h ? `<span class="chip" style="background:${h.band};color:${h.bandText}">${esc(h.name)}</span>` : ""}<span class="chip">${esc(it.status)}</span></div>`;
+}
+function openView(id) {
+  const it = state.items.find(i => i.id === id); if (!it) return;
+  state.selected = id; render();
+  const url = safeUrl(it.lenke);
+  drawer.innerHTML = `
+    <header><h2>${esc(it.tittel)}</h2><button class="x" data-act="close" aria-label="Lukk">×</button></header>
+    <div class="body">${chipHTML(it)}
+      ${it.beskrivelse ? `<p class="desc">${esc(it.beskrivelse)}</p>` : `<p class="desc" style="color:var(--muted)">Ingen beskrivelse.</p>`}
+      <dl>
+        <dt>Ansvarlig</dt><dd>${esc(it.ansvarlig) || "–"}</dd>
+        <dt>Lenke</dt><dd>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : esc(it.lenke) || "–"}</dd>
+        <dt>ID</dt><dd>${esc(it.id)}</dd>
+        <dt>Plassering</dt><dd>${it.x != null ? "Fast (dratt eller fra Excel)" : "Automatisk"}</dd>
+        <dt>Sist endret</dt><dd>${esc(it.endret) || "–"}</dd>
+      </dl>
+    </div>
+    <footer><button class="primary" data-act="edit">Endre</button><button class="danger" data-act="del">Slett</button>
+      ${it.x != null ? `<button data-act="auto" title="Fjern fast plassering og la appen finne plass">Auto-plasser</button>` : ""}</footer>`;
+  drawer.classList.add("open");
+  drawer.onclick = e => {
+    const a = e.target.dataset.act; if (!a) return;
+    if (a === "close") closeDrawer();
+    if (a === "edit") openForm(it);
+    if (a === "auto") { pushUndo(); it.x = it.y = null; state.auto.delete(it.id); it.endret = today(); persist(); openView(it.id); }
+    if (a === "del") {
+      if (!e.target.classList.contains("armed")) { e.target.classList.add("armed"); e.target.textContent = "Bekreft sletting"; return; }
+      pushUndo(); state.items = state.items.filter(i => i.id !== it.id); persist(); closeDrawer(); render(); toast(`«${it.tittel}» er slettet – Angre gjør det om`);
+    }
+  };
+}
+function openForm(it, preset = {}) {
+  const isNew = !it, v = it ? { ...it } : { tittel: "", beskrivelse: "", status: "Planlagt", ansvarlig: "", lenke: "", omrade: CONFIG.sectors[0].name, horisont: CONFIG.horizons[0].name, x: null, y: null, ...preset };
+  const opt = (arr, cur) => arr.map(n => `<option${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+  drawer.innerHTML = `
+    <header><h2>${isNew ? "Ny pin" : "Endre pin"}</h2><button class="x" data-act="close" aria-label="Lukk">×</button></header>
+    <form class="body" id="frm" autocomplete="off">
+      <div class="f"><label for="fT">Tittel</label><input id="fT" name="tittel" required maxlength="90" value="${esc(v.tittel)}"></div>
+      <div class="f"><label for="fB">Beskrivelse</label><textarea id="fB" name="beskrivelse" maxlength="400">${esc(v.beskrivelse)}</textarea>
+        <div class="count" id="cnt"></div></div>
+      <div class="row">
+        <div class="f"><label for="fO">Område</label><select id="fO" name="omrade">${opt(CONFIG.sectors.map(s => s.name), v.omrade)}</select></div>
+        <div class="f"><label for="fH">Tidshorisont</label><select id="fH" name="horisont">${opt(CONFIG.horizons.map(h => h.name), v.horisont)}</select></div>
+      </div>
+      <div class="row">
+        <div class="f"><label for="fS">Status</label><select id="fS" name="status">${opt(CONFIG.status, v.status)}</select></div>
+        <div class="f"><label for="fA">Ansvarlig</label><input id="fA" name="ansvarlig" value="${esc(v.ansvarlig)}"></div>
+      </div>
+      <div class="f"><label for="fL">Lenke</label><input id="fL" name="lenke" type="url" placeholder="https://" value="${esc(v.lenke)}"></div>
+    </form>
+    <footer><button class="primary" data-act="save">${isNew ? "Legg til" : "Lagre"}</button><button data-act="cancel">Avbryt</button></footer>`;
+  drawer.classList.add("open");
+  const fB = drawer.querySelector("#fB"), cnt = drawer.querySelector("#cnt");
+  const upd = () => { const n = fB.value.length; cnt.textContent = n > 90 ? `${n} tegn – lange beskrivelser tar mye plass i kartet` : `${n} tegn`; cnt.classList.toggle("over", n > 90); };
+  fB.addEventListener("input", upd); upd();
+  setTimeout(() => drawer.querySelector("#fT").focus(), 50);
+  const save = () => {
+    const f = drawer.querySelector("#frm");
+    if (!f.reportValidity()) return;
+    const d = Object.fromEntries(new FormData(f).entries());
+    Object.keys(d).forEach(k => d[k] = d[k].trim());
+    pushUndo();
+    if (isNew) {
+      const n = { ...v, ...d, id: `V-${String(maxIdNum(state.items) + 1).padStart(3, "0")}`, endret: today() };
+      const c = n.x != null ? cellAt(n.x, n.y) : null;
+      if (!c || CONFIG.sectors[c.s].name !== n.omrade || CONFIG.horizons[c.h].name !== n.horisont) n.x = n.y = null;
+      state.items.push(n); persist(); openView(n.id); toast("Lagt til");
+    } else {
+      const moved = d.omrade !== it.omrade || d.horisont !== it.horisont;
+      Object.assign(it, d, { endret: today() });
+      if (moved) { it.x = it.y = null; state.auto.delete(it.id); }
+      persist(); openView(it.id); toast("Lagret");
+    }
+  };
+  drawer.onclick = e => {
+    const a = e.target.dataset.act; if (!a) return;
+    if (a === "close") closeDrawer();
+    if (a === "cancel") it ? openView(it.id) : closeDrawer();
+    if (a === "save") save();
+  };
+  drawer.querySelector("#frm").addEventListener("submit", e => { e.preventDefault(); save(); });
+}
+function closeDrawer() { drawer.classList.remove("open"); state.selected = null; render(); }
+
+/* ================================================================
+   Excel inn/ut, SVG ut
+   ================================================================ */
+function exportXlsx() {
+  if (!window.XLSX) return toast("Excel-biblioteket ble ikke lastet (sjekk nettverket)");
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(state.items.map(toRow), { header: COLS });
+  ws["!cols"] = [9, 22, 13, 40, 60, 11, 18, 32, 7, 7, 12].map(w => ({ wch: w }));
+  ws["!autofilter"] = { ref: `A1:K${state.items.length + 1}` };
+  XLSX.utils.book_append_sheet(wb, ws, "Veikart");
+  const n = Math.max(CONFIG.sectors.length, CONFIG.horizons.length, CONFIG.status.length);
+  const lists = [["Område", "Tidshorisont", "Status"]];
+  for (let i = 0; i < n; i++) lists.push([CONFIG.sectors[i]?.name ?? "", CONFIG.horizons[i]?.name ?? "", CONFIG.status[i] ?? ""]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lists), "Verdilister");
+  XLSX.writeFile(wb, "veikart.xlsx");
+  toast("Lastet ned. Legg filen i repoet for at alle skal se endringene.", 4500);
+}
+async function readXlsx(buf, label) {
+  const wb = XLSX.read(buf, { type: "array", cellDates: true });
+  const sh = wb.Sheets["Veikart"] || wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sh, { defval: "" }).map(fromRow).filter(r => r.tittel);
+  state.source = label;
+  return normalize(rows);
+}
+document.getElementById("fileIn").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (!window.XLSX) return toast("Excel-biblioteket ble ikke lastet");
+  try {
+    pushUndo();
+    state.items = await readXlsx(await f.arrayBuffer(), f.name);
+    state.auto.clear(); persist(); closeDrawer(); render(); toast(`Leste ${state.items.length} rader fra ${f.name}`);
+  } catch (err) { toast("Kunne ikke lese filen: " + err.message, 5000); }
+  e.target.value = "";
+});
+function exportSvg() {
+  const sel = state.selected; state.selected = null; render();
+  const clone = svg.cloneNode(true);
+  clone.querySelectorAll(".ui").forEach(n => n.remove());
+  clone.querySelectorAll(".pin").forEach(n => { n.removeAttribute("tabindex"); n.removeAttribute("class"); n.removeAttribute("role"); });
+  clone.setAttribute("width", CONFIG.W); clone.setAttribute("height", CONFIG.H);
+  const blob = new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" });
+  download(blob, "veikart.svg");
+  state.selected = sel; render();
+}
+function download(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ================================================================
+   Oppstart og verktøylinje
+   ================================================================ */
+let toastT;
+function toast(msg, ms = 2600) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), ms); }
+function updateStatus() {
+  const st = document.getElementById("status");
+  st.classList.toggle("dirty", state.dirty);
+  document.getElementById("statusTxt").textContent = state.dirty
+    ? `Endringer lagret i denne nettleseren (${state.items.length} pinner) – last ned Excel for å dele`
+    : `Kilde: ${state.source} · ${state.items.length} pinner`;
+  document.getElementById("btnReset").hidden = !state.dirty;
+}
+async function loadBase() {
+  if (window.XLSX && location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch(CONFIG.dataFile, { cache: "no-store" });
+      if (r.ok) return await readXlsx(await r.arrayBuffer(), CONFIG.dataFile);
+    } catch (e) {}
+  }
+  state.source = "innebygd startdatasett";
+  return normalize(DEFAULT_DATA.map(fromRow));
+}
+async function init() {
+  try { await document.fonts.ready; } catch (e) {}
+  buildGrid();
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(CONFIG.storageKey) || "null"); } catch (e) {}
+  if (local && Array.isArray(local.items)) { state.items = local.items; state.source = local.source || "nettleseren"; state.dirty = true; }
+  else state.items = await loadBase();
+  updateStatus(); render();
+}
+document.getElementById("btnNew").onclick = () => openForm(null);
+document.getElementById("btnUndo").onclick = undo;
+document.getElementById("btnXlsx").onclick = exportXlsx;
+document.getElementById("btnSvg").onclick = exportSvg;
+document.getElementById("chkDesc").onchange = e => { state.showDesc = e.target.checked; render(); };
+document.getElementById("search").oninput = e => { state.query = e.target.value.trim(); render(); };
+document.getElementById("btnReset").onclick = async e => {
+  const b = e.target;
+  if (!b.classList.contains("armed")) { b.classList.add("armed", "danger"); b.textContent = "Klikk igjen for å forkaste"; setTimeout(() => { b.classList.remove("armed", "danger"); b.textContent = "Forkast lokale endringer"; }, 4000); return; }
+  b.classList.remove("armed", "danger"); b.textContent = "Forkast lokale endringer";
+  try { localStorage.removeItem(CONFIG.storageKey); } catch (err) {}
+  state.dirty = false; state.undo = []; state.auto.clear(); document.getElementById("btnUndo").disabled = true;
+  state.items = await loadBase(); closeDrawer(); updateStatus(); render(); toast("Lokale endringer forkastet");
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); }
+});
+init();
+</script>
+</body>
+</html>
